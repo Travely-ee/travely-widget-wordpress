@@ -258,16 +258,11 @@ class Travely_Widget_Open_Graph {
      * @return array Open Graph property => content, empty when nothing should be printed.
      */
     private function prepare_tags() {
-        $path = self::get_query_path();
-
-        // Match the loader's precedence: a legacy path or checkout owns the request.
-        $target = self::parse_path( $path );
-        if ( ! isset( $_GET['path'] ) && ! isset( $_GET['booking'] ) && isset( $_GET['t'] ) && is_string( $_GET['t'] ) ) {
-            $id = self::short_link_hotel_id( wp_unslash( $_GET['t'] ) );
-            if ( $id ) {
-                $target = array( 'type' => 'hotel', 'id' => $id );
-            }
+        if ( ! isset( $_GET['path'] ) && ! isset( $_GET['t'] ) ) {
+            return array();
         }
+
+        $target = self::parse_query( self::get_query_string() );
 
         if ( null === $target ) {
             return array();
@@ -341,21 +336,52 @@ class Travely_Widget_Open_Graph {
     }
 
     /**
-     * Read the raw ?path query parameter (unslashed, not sanitized).
+     * PHP collapses repeated keys in $_GET. Use the original query when available.
      *
-     * The value is only matched against strict patterns. It reaches the page
-     * only as part of og:url (the full request URI), which render_tags()
-     * escapes with esc_url().
-     *
-     * @since 1.2.0
      * @return string
      */
-    private static function get_query_path() {
-        if ( ! isset( $_GET['path'] ) || ! is_string( $_GET['path'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-            return '';
+    private static function get_query_string() {
+        if ( isset( $_SERVER['QUERY_STRING'] ) && is_string( $_SERVER['QUERY_STRING'] ) && '' !== $_SERVER['QUERY_STRING'] ) {
+            return wp_unslash( $_SERVER['QUERY_STRING'] );
         }
 
-        return wp_unslash( $_GET['path'] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+        $params = array();
+        foreach ( array( 'path', 'booking', 'bKey', 'searchKey', 't' ) as $key ) {
+            if ( isset( $_GET[ $key ] ) && is_string( $_GET[ $key ] ) ) {
+                $params[ $key ] = wp_unslash( $_GET[ $key ] );
+            }
+        }
+        return http_build_query( $params, '', '&' );
+    }
+
+    /**
+     * Match the widget loader's URLSearchParams rules. The first path wins,
+     * a complete checkout takes precedence over a card, and t must be unique.
+     *
+     * @param string $query Unslashed query string without the leading question mark.
+     * @return array|null Preview type and ID, or null for a non-card route.
+     */
+    public static function parse_query( $query ) {
+        $params = array();
+        foreach ( explode( '&', $query ) as $pair ) {
+            $parts = explode( '=', $pair, 2 );
+            $key   = urldecode( $parts[0] );
+            if ( 'path' === $key ) {
+                return self::parse_path( urldecode( $parts[1] ?? '' ) );
+            }
+            if ( 't' === $key && isset( $params['t'] ) ) {
+                // A later path can still override the invalid token.
+                $params['t'] = '';
+            } elseif ( ! isset( $params[ $key ] ) && in_array( $key, array( 'booking', 'bKey', 'searchKey', 't' ), true ) ) {
+                $params[ $key ] = urldecode( $parts[1] ?? '' );
+            }
+        }
+
+        if ( 'true' === ( $params['booking'] ?? '' ) && isset( $params['bKey'] ) && '' !== ( $params['searchKey'] ?? '' ) ) {
+            return null;
+        }
+        $id = self::short_link_hotel_id( $params['t'] ?? '' );
+        return $id ? array( 'type' => 'hotel', 'id' => $id ) : null;
     }
 
     /**
@@ -408,10 +434,9 @@ class Travely_Widget_Open_Graph {
      * Build og:url: the site origin, then the request path and query as the
      * visitor sent them.
      *
-     * og:url must keep ?path: without it Facebook falls back to the canonical
-     * link, which points to the results page without the tour. When the
-     * request URI cannot be used, the page permalink and the query string
-     * are used instead.
+     * Keep ?t or ?path so Facebook uses the shared tour URL instead of the
+     * canonical results page without the tour. If the request URI is unavailable,
+     * use the page permalink and query string.
      *
      * @since 1.2.0
      * @return string
