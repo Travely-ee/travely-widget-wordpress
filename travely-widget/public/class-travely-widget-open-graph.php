@@ -1169,6 +1169,18 @@ class Travely_Widget_Open_Graph {
             return null;
         }
 
+        // Match the loader's single extra decode for double-encoded legacy paths.
+        // Leave escaped separators inside an already unpacked search key intact.
+        if ( 0 === stripos( $path, '%2f' ) ) {
+            if ( preg_match( '/%(?![0-9a-f]{2})/i', $path ) ) {
+                return null;
+            }
+            $path = rawurldecode( $path );
+            if ( ! preg_match( '//u', $path ) ) {
+                return null;
+            }
+        }
+
         $without_hash = explode( '#', $path, 2 );
         $route        = explode( '?', $without_hash[0], 2 );
         $patterns     = array(
