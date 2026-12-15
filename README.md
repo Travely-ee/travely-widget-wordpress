@@ -158,6 +158,8 @@ Use the `[travely-widget-search]`, `[travely-widget-country]`, `[travely-widget-
 
 ### Open Graph
 
+The plugin also reads v1 short hotel links (`?t=…`). Lists and invalid tokens keep the standard page preview.
+
 When someone shares a tour link from the results page, Facebook and messengers read the page HTML. They do not run JavaScript and do not look inside the widget iframe, so on their own they show the site logo. The plugin adds Open Graph tags of the opened hotel to the `<head>` of the results page when `?path` opens a tour card (`?path=/tour-search/tours/…`) or a best tour (`?path=/tour-search/best/…`), whether the link was copied from the address bar or made with the **Share tour** button. For a best tour the plugin asks Travely which hotel the best tour is about now, with the API key from the settings; the answer is cached for an hour, because the agency can change the hotel of its best tour.
 
 Tags:
@@ -347,6 +349,8 @@ Kasutage shortcode'e `[travely-widget-search]`, `[travely-widget-country]`, `[tr
 
 ### Open Graph
 
+Plugin loeb ka v1 hotellide lühilinke (`?t=…`). Otsingutulemuste ja vigaste linkide puhul säilib lehe tavapärane eelvaade.
+
 Kui keegi jagab tulemuste lehelt tuuri linki, loevad Facebook ja sõnumirakendused lehe HTML-i. Nad ei käivita JavaScripti ega vaata vidina iframe'i sisse, seega näitavad nad muidu saidi logo. Plugin lisab tulemuste lehe `<head>`-i avatud hotelli Open Graphi sildid, kui `?path` avab tuuri kaardi (`?path=/tour-search/tours/…`) või parima reisi (`?path=/tour-search/best/…`), olenemata sellest, kas link kopeeriti aadressiribalt või loodi nupuga **Jaga reisi**. Parima reisi puhul küsib plugin Travelylt seadetes oleva API võtmega, millise hotelli kohta parim reis praegu on; vastust hoitakse vahemälus tund aega, sest agentuur võib parima reisi hotelli muuta.
 
 Sildid:
@@ -535,6 +539,8 @@ add_filter( 'travely_widget_path_to_search', function ( $path, $language ) {
 `[travely-widget-best]` показывает лучшие туры самого агентства: те, что созданы в кабинете агентства Travely, раздел Best Tours. Использует API-ключ из настроек плагина; без ключа блок не показывается (в консоли браузера — `[TravelySearch] Best tours need the agency api key.`). Если ключ неверный или домен сайта для него не разрешён, блок тоже не показывается, а в консоли — `[TravelySearch] Best tours request failed. Check the agency api key and that this site domain is allowed for it.`. Клик по туру открывает страницу результатов (`Path to search`) сразу на этом туре. Атрибуты: `language` и `columns`, как у `[travely-widget-country]`. Блоку нужна remote-сборка Travely Widget с поддержкой Best Tours: перед выпуском/установкой этой версии плагина разверните remote target `widget` и `booking`.
 
 ### Open Graph
+
+Для коротких ссылок на отели (`?t=…`) плагин также показывает превью отеля. Для поисковой выдачи и повреждённых ссылок остаётся обычное превью страницы.
 
 Когда кто-то делится ссылкой на тур со страницы результатов, Facebook и мессенджеры читают HTML страницы. JavaScript они не выполняют и внутрь iframe виджета не заглядывают, поэтому сами по себе показывают логотип сайта. Плагин добавляет в `<head>` страницы результатов теги Open Graph открытого отеля, когда `?path` открывает карточку тура (`?path=/tour-search/tours/…`) или бест-тур (`?path=/tour-search/best/…`) — неважно, скопирована ссылка из адресной строки или сделана кнопкой **«Поделиться туром»**. Для бест-тура плагин спрашивает у Travely, про какой отель этот бест-тур сейчас, с API-ключом из настроек; ответ кэшируется на час, потому что агентство может поменять отель в бест-туре.
 

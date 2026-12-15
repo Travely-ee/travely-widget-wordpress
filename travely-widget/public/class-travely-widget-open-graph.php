@@ -15,8 +15,8 @@
  *
  * Facebook and messengers do not run JavaScript and never look inside the
  * booking iframe, so a shared tour link only shows what WordPress renders.
- * The opened hotel is taken from the iframe route in the ?path query
- * parameter: a tour card names the hotel, and for a best tour the Travely API
+ * A short ?t card or the legacy ?path route identifies the hotel.
+ * For a best tour the Travely API
  * is asked which hotel the best tour is about now. The hotel's public
  * description is read from the Travely API as well.
  *
@@ -251,16 +251,20 @@ class Travely_Widget_Open_Graph {
     /**
      * Build the tags for the current request.
      *
-     * Reasons for printing nothing are logged only when ?path is present, so
+     * Reasons for printing nothing are logged only for tour links, so
      * ordinary pages stay quiet.
      *
      * @since 1.2.0
      * @return array Open Graph property => content, empty when nothing should be printed.
      */
     private function prepare_tags() {
-        $path = self::get_query_path();
+        if ( ! isset( $_GET['path'] ) && ! isset( $_GET['t'] ) ) {
+            return array();
+        }
 
-        if ( '' === $path ) {
+        $target = self::parse_query( self::get_query_string() );
+
+        if ( null === $target ) {
             return array();
         }
 
@@ -288,14 +292,6 @@ class Travely_Widget_Open_Graph {
 
         if ( ! $enabled ) {
             self::log( 'the page content has no results widget; use the travely_widget_enable_open_graph filter if the theme renders it' );
-
-            return array();
-        }
-
-        $target = self::parse_path( $path );
-
-        if ( null === $target ) {
-            self::log( 'the path does not point to a tour card or a best tour' );
 
             return array();
         }
@@ -340,21 +336,52 @@ class Travely_Widget_Open_Graph {
     }
 
     /**
-     * Read the raw ?path query parameter (unslashed, not sanitized).
+     * PHP collapses repeated keys in $_GET. Use the original query when available.
      *
-     * The value is only matched against strict patterns. It reaches the page
-     * only as part of og:url (the full request URI), which render_tags()
-     * escapes with esc_url().
-     *
-     * @since 1.2.0
      * @return string
      */
-    private static function get_query_path() {
-        if ( ! isset( $_GET['path'] ) || ! is_string( $_GET['path'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-            return '';
+    private static function get_query_string() {
+        if ( isset( $_SERVER['QUERY_STRING'] ) && is_string( $_SERVER['QUERY_STRING'] ) && '' !== $_SERVER['QUERY_STRING'] ) {
+            return wp_unslash( $_SERVER['QUERY_STRING'] );
         }
 
-        return wp_unslash( $_GET['path'] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+        $params = array();
+        foreach ( array( 'path', 'booking', 'bKey', 'searchKey', 't' ) as $key ) {
+            if ( isset( $_GET[ $key ] ) && is_string( $_GET[ $key ] ) ) {
+                $params[ $key ] = wp_unslash( $_GET[ $key ] );
+            }
+        }
+        return http_build_query( $params, '', '&' );
+    }
+
+    /**
+     * Match the widget loader's URLSearchParams rules. The first path wins,
+     * a complete checkout takes precedence over a card, and t must be unique.
+     *
+     * @param string $query Unslashed query string without the leading question mark.
+     * @return array|null Preview type and ID, or null for a non-card route.
+     */
+    public static function parse_query( $query ) {
+        $params = array();
+        foreach ( explode( '&', $query ) as $pair ) {
+            $parts = explode( '=', $pair, 2 );
+            $key   = urldecode( $parts[0] );
+            if ( 'path' === $key ) {
+                return self::parse_path( urldecode( $parts[1] ?? '' ) );
+            }
+            if ( 't' === $key && isset( $params['t'] ) ) {
+                // A later path can still override the invalid token.
+                $params['t'] = '';
+            } elseif ( ! isset( $params[ $key ] ) && in_array( $key, array( 'booking', 'bKey', 'searchKey', 't' ), true ) ) {
+                $params[ $key ] = urldecode( $parts[1] ?? '' );
+            }
+        }
+
+        if ( 'true' === ( $params['booking'] ?? '' ) && isset( $params['bKey'] ) && '' !== ( $params['searchKey'] ?? '' ) ) {
+            return null;
+        }
+        $id = self::short_link_hotel_id( $params['t'] ?? '' );
+        return $id ? array( 'type' => 'hotel', 'id' => $id ) : null;
     }
 
     /**
@@ -407,10 +434,9 @@ class Travely_Widget_Open_Graph {
      * Build og:url: the site origin, then the request path and query as the
      * visitor sent them.
      *
-     * og:url must keep ?path: without it Facebook falls back to the canonical
-     * link, which points to the results page without the tour. When the
-     * request URI cannot be used, the page permalink and the query string
-     * are used instead.
+     * Keep ?t or ?path so Facebook uses the shared tour URL instead of the
+     * canonical results page without the tour. If the request URI is unavailable,
+     * use the page permalink and query string.
      *
      * @since 1.2.0
      * @return string
@@ -1055,6 +1081,77 @@ class Travely_Widget_Open_Graph {
     }
 
     /**
+     * Extract a v1 hotel only after validating the complete card. No list,
+     * opaque search key or user-controlled URL is passed to the preview API.
+     *
+     * @param string $token Unpadded Base64URL.
+     * @return int Hotel ID or zero.
+     */
+    public static function short_link_hotel_id( $token ) {
+        if ( ! is_string( $token ) || strlen( $token ) > 80 || ! preg_match( '/^[A-Za-z0-9_-]+$/D', $token ) ) {
+            return 0;
+        }
+        $bytes = base64_decode( strtr( $token, '-_', '+/' ), true );
+        if ( false === $bytes || strlen( $bytes ) < 13 || rtrim( strtr( base64_encode( $bytes ), '+/', '-_' ), '=' ) !== $token ) {
+            return 0;
+        }
+        $end = strlen( $bytes ) - 2;
+        $crc = 0xffff;
+        for ( $i = 0; $i < $end; ++$i ) {
+            $crc ^= ord( $bytes[ $i ] ) << 8;
+            for ( $bit = 0; $bit < 8; ++$bit ) {
+                $crc = ( ( $crc << 1 ) ^ ( ( $crc & 0x8000 ) ? 0x1021 : 0 ) ) & 0xffff;
+            }
+        }
+        if ( pack( 'n', $crc ) !== substr( $bytes, $end ) || 1 !== ord( $bytes[0] ) ) {
+            return 0;
+        }
+        $flags = ord( $bytes[1] );
+        if ( ! in_array( $flags, array( 1, 3, 5 ), true ) ) {
+            return 0;
+        }
+        $offset = 2;
+        // The plugin's existing preview API accepts at most nine digits.
+        $read = static function ( $max = 999999999 ) use ( $bytes, $end, &$offset ) {
+            $value = 0;
+            for ( $place = 1; $offset < $end && $place <= max( 1, $max ); $place *= 128 ) {
+                $byte   = ord( $bytes[ $offset++ ] );
+                $value += ( $byte & 127 ) * $place;
+                if ( $value > $max ) {
+                    return -1;
+                }
+                if ( $byte < 128 ) {
+                    return ( 1 !== $place && 0 === $byte ) ? -1 : $value;
+                }
+            }
+            return -1;
+        };
+        if ( $read() < 1 || $read() < 1 || ( 1 !== $flags && $read() < 1 ) ) {
+            return 0;
+        }
+        $first = $read( 2921939 );
+        if ( $first < 0 || $read( 2921939 - $first ) < 0 ) {
+            return 0;
+        }
+        $nights = $read( 28 );
+        if ( $nights < 1 || $read( 28 - $nights ) < 0 || $read( 15 ) < 1 ) {
+            return 0;
+        }
+        $children = $read( 5 );
+        if ( $children < 0 ) {
+            return 0;
+        }
+        for ( $i = 0; $i < $children; ++$i ) {
+            if ( $read( 17 ) < 0 ) {
+                return 0;
+            }
+        }
+        $hotel = $read();
+
+        return $hotel > 0 && $offset === $end ? $hotel : 0;
+    }
+
+    /**
      * Find what the iframe route kept in ?path points to.
      *
      * Tour card: /tour-search/tours/<searchKey>/<hotelId>[/<tourKey>]. The
@@ -1070,6 +1167,18 @@ class Travely_Widget_Open_Graph {
     public static function parse_path( $path ) {
         if ( ! is_string( $path ) || '' === $path ) {
             return null;
+        }
+
+        // Match the loader's single extra decode for double-encoded legacy paths.
+        // Leave escaped separators inside an already unpacked search key intact.
+        if ( 0 === stripos( $path, '%2f' ) ) {
+            if ( preg_match( '/%(?![0-9a-f]{2})/i', $path ) ) {
+                return null;
+            }
+            $path = rawurldecode( $path );
+            if ( ! preg_match( '//u', $path ) ) {
+                return null;
+            }
         }
 
         $without_hash = explode( '#', $path, 2 );
